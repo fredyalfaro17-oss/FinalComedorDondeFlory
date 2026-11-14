@@ -534,14 +534,39 @@ function openItemModal(item) {
     currentDetailMatches = [];
   };
 
+  const getLastDetailQuery = () => {
+    if (!detailsInput) return '';
+    const parts = detailsInput.value.split(',');
+    return parts[parts.length - 1].trim();
+  };
+
   const selectDetail = (detailText) => {
     if (!detailText || !detailsInput) return;
-    const current = detailsInput.value.trim();
-    if (current && !current.toLowerCase().includes(detailText.toLowerCase())) {
-      detailsInput.value = `${current}, ${detailText}`;
+    const cleanDetail = detailText.trim();
+    const rawVal = detailsInput.value;
+    
+    if (!rawVal.trim()) {
+      detailsInput.value = cleanDetail;
     } else {
-      detailsInput.value = detailText;
+      const parts = rawVal.split(',').map(p => p.trim()).filter(Boolean);
+      if (parts.length > 0) {
+        const lastPart = parts[parts.length - 1].toLowerCase();
+        const detailLower = cleanDetail.toLowerCase();
+        
+        // Si lo que estaba escribiendo coincide con la sugerencia (ej: escribió "pic" y elige "picante")
+        // reemplazamos esas letras por la palabra completa seleccionada
+        if (detailLower.startsWith(lastPart) || detailLower.includes(lastPart)) {
+          parts[parts.length - 1] = cleanDetail;
+        } else if (!parts.some(p => p.toLowerCase() === detailLower)) {
+          // Si es una nota diferente, la añadimos separada por coma
+          parts.push(cleanDetail);
+        }
+        detailsInput.value = parts.join(', ');
+      } else {
+        detailsInput.value = cleanDetail;
+      }
     }
+
     detailsInput.classList.add('ring-2', 'ring-emerald-500');
     setTimeout(() => detailsInput.classList.remove('ring-2', 'ring-emerald-500'), 800);
     hideDetailsSuggestions();
@@ -633,7 +658,7 @@ function openItemModal(item) {
         const targetText = decodeURIComponent(btn.dataset.text);
         deleteDetailFromHistory(targetText);
         showReportToast(`Sugerencia "${targetText}" eliminada`);
-        const queryText = detailsInput ? detailsInput.value.trim() : '';
+        const queryText = getLastDetailQuery();
         const updated = searchDetailsHistory(queryText);
         renderDetailsSuggestions(updated, queryText);
       });
@@ -652,7 +677,7 @@ function openItemModal(item) {
   // Input & Keyboard
   if (detailsInput) {
     detailsInput.addEventListener('input', () => {
-      const q = detailsInput.value.trim();
+      const q = getLastDetailQuery();
       if (q.length >= 1) {
         const matches = searchDetailsHistory(q);
         renderDetailsSuggestions(matches, q);
@@ -662,7 +687,7 @@ function openItemModal(item) {
     });
 
     detailsInput.addEventListener('focus', () => {
-      const q = detailsInput.value.trim();
+      const q = getLastDetailQuery();
       if (q.length >= 1) {
         const matches = searchDetailsHistory(q);
         renderDetailsSuggestions(matches, q);

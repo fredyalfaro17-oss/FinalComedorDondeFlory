@@ -166,6 +166,7 @@ export function sanitizeSale(sale, index = 0) {
     cartItems: Array.isArray(sale.cartItems) ? sale.cartItems : [],
     printRequested: Number(sale.printRequested) || 0,
     sourceDevice: sale.sourceDevice || '',
+    uid: sale.uid || '',
     deliveryTime: sale.deliveryTime || '',
     orderTime: sale.orderTime || ''
   };
@@ -188,6 +189,7 @@ export function saveSafetyBackup(sales) {
 export function mergeSalesLists(listA = [], listB = []) {
   const map = new Map();
   const today = getTodayKey();
+  const collidingSales = [];
 
   const getSaleTimestamp = (s) => {
     if (!s) return 0;
@@ -214,6 +216,13 @@ export function mergeSalesLists(listA = [], listB = []) {
       map.set(id, clean);
     } else {
       const existing = map.get(id);
+
+      // Si ambos tienen uid distinto, son DOS ventas diferentes que colisionaron en el mismo ID correlativo
+      if (existing.uid && clean.uid && existing.uid !== clean.uid) {
+        collidingSales.push(clean);
+        return;
+      }
+
       const existingTime = getSaleTimestamp(existing);
       const incomingTime = getSaleTimestamp(clean);
 
@@ -223,6 +232,7 @@ export function mergeSalesLists(listA = [], listB = []) {
       // Preservar la solicitud de impresión si alguno de los dos la tiene pendiente
       const printRequested = Math.max(Number(clean.printRequested) || 0, Number(existing.printRequested) || 0);
       base.printRequested = printRequested;
+      if (!base.uid) base.uid = existing.uid || clean.uid || '';
 
       map.set(id, base);
     }
@@ -230,6 +240,22 @@ export function mergeSalesLists(listA = [], listB = []) {
 
   (listA || []).forEach(processSale);
   (listB || []).forEach(processSale);
+
+  // Reasignar un ID correlativo nuevo a cualquier venta que haya colisionado por creación simultánea en dos dispositivos
+  if (collidingSales.length > 0) {
+    let maxId = 0;
+    for (const key of map.keys()) {
+      if (key > maxId) maxId = key;
+    }
+    for (const col of collidingSales) {
+      // Evitar duplicar si ya existe una venta con ese mismo uid en el mapa
+      const alreadyExists = Array.from(map.values()).some(v => v.uid && v.uid === col.uid);
+      if (!alreadyExists) {
+        maxId += 1;
+        map.set(maxId, { ...col, id: maxId });
+      }
+    }
+  }
 
   return Array.from(map.values()).sort((a, b) => Number(a.id) - Number(b.id));
 }
@@ -321,6 +347,7 @@ export function addSale(saleData) {
     cartItems: Array.isArray(saleData.cartItems) ? saleData.cartItems : [],
     printRequested: Number(saleData.printRequested) || 0,
     sourceDevice: saleData.sourceDevice || getDeviceId(),
+    uid: saleData.uid || `${getDeviceId()}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     updatedAt: new Date().toISOString()
   };
 
@@ -1063,7 +1090,7 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
       }
       unsubscribeSales = onSnapshot(todayDocRef, (docSnap) => {
         // Ignorar rebotes mientras nosotros mismos estamos escribiendo o pendientes locales
-        if (isWritingToCloud || (Date.now() - lastCloudWriteTimestamp < 1500)) return;
+        if (isWritingToCloud) return;
         if (docSnap.metadata && docSnap.metadata.hasPendingWrites) return;
 
         if (docSnap.exists()) {
@@ -1190,30 +1217,86 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
   }
 }
 
-// Enviar cambios a Firebase Firestore
+// Enviar cambios a Firebase Firestore (usando transacción atómica para nunca sobrescribir ventas de otros dispositivos)
 async function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
   if (!firebaseDb) return;
   try {
     isWritingToCloud = true;
     lastCloudWriteTimestamp = Date.now();
-    const { doc, setDoc } = await dynamicImport('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
+    const { doc, setDoc, runTransaction } = await dynamicImport('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
     const today = getTodayKey();
-    const payload = {
-      sales: sales || [],
-      clearedAt: Number(clearedAt) || 0,
-      lastUpdated: new Date().toISOString()
-    };
-    if (trashBackup !== null) {
-      payload.trashBackup = Array.isArray(trashBackup) ? trashBackup : [];
+    const todayDocRef = doc(firebaseDb, 'ventas_diarias', today);
+
+    // Operaciones explícitas de borrado o restauración total
+    if (Number(clearedAt) > 0 || (trashBackup !== null && Array.isArray(trashBackup) && trashBackup.length === 0)) {
+      const payload = {
+        sales: sales || [],
+        clearedAt: Number(clearedAt) || 0,
+        lastUpdated: new Date().toISOString()
+      };
+      if (trashBackup !== null) {
+        payload.trashBackup = Array.isArray(trashBackup) ? trashBackup : [];
+      }
+      await setDoc(todayDocRef, payload, { merge: true });
+      console.log('☁️ Ventas sincronizadas en Firebase:', (sales || []).length);
+      return;
     }
-    await setDoc(doc(firebaseDb, 'ventas_diarias', today), payload, { merge: true });
-    console.log('☁️ Ventas sincronizadas en Firebase:', (sales || []).length);
+
+    // Sincronización normal: fusionar atómicamente con lo que ya existe en la nube
+    const mergedResult = await runTransaction(firebaseDb, async (transaction) => {
+      const docSnap = await transaction.get(todayDocRef);
+      let finalSales = (sales || []).map((s, idx) => sanitizeSale(s, idx)).filter(Boolean);
+
+      if (docSnap.exists()) {
+        const cloudData = docSnap.data();
+        const cloudSales = Array.isArray(cloudData.sales)
+          ? cloudData.sales.map((s, idx) => sanitizeSale(s, idx)).filter(Boolean)
+          : [];
+
+        // Si en la nube se borró el historial recientemente y no hay ventas activas en nube,
+        // solo subir ventas locales creadas DESPUÉS de clearedAt
+        const cloudClearedAt = Number(cloudData.clearedAt) || 0;
+        if (cloudClearedAt > 0 && cloudSales.length === 0 && Array.isArray(cloudData.trashBackup) && cloudData.trashBackup.length > 0) {
+          finalSales = finalSales.filter(s => {
+            const t = s.updatedAt ? new Date(s.updatedAt).getTime() : 0;
+            return t > cloudClearedAt;
+          });
+          if (finalSales.length === 0) {
+            return null;
+          }
+        } else if (cloudSales.length > 0) {
+          finalSales = mergeSalesLists(cloudSales, finalSales);
+        }
+      }
+
+      transaction.set(todayDocRef, {
+        sales: finalSales,
+        clearedAt: 0,
+        lastUpdated: new Date().toISOString()
+      }, { merge: true });
+
+      return finalSales;
+    });
+
+    if (Array.isArray(mergedResult)) {
+      console.log('☁️ Ventas sincronizadas en Firebase (transacción segura):', mergedResult.length);
+      const currentSales = cachedSales !== null ? cachedSales : getSales();
+      if (!areSalesEqual(mergedResult, currentSales)) {
+        cachedSales = mergedResult;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(mergedResult));
+        saveSafetyBackup(mergedResult);
+        if (syncChannel) {
+          syncChannel.postMessage({ type: 'SALES_UPDATED', sales: mergedResult });
+        }
+        notifyListeners(mergedResult);
+      }
+    }
   } catch (err) {
     console.error('Error sincronizando con Firebase:', err);
   } finally {
     setTimeout(() => {
       isWritingToCloud = false;
-    }, 1500);
+    }, 800);
   }
 }
 

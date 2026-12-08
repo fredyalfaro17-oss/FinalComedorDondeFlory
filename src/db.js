@@ -1292,13 +1292,14 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
         }
       }
 
+      const cleanForFirestore = JSON.parse(JSON.stringify(finalSales));
       transaction.set(todayDocRef, {
-        sales: finalSales,
+        sales: cleanForFirestore,
         clearedAt: 0,
         lastUpdated: new Date().toISOString()
       }, { merge: true });
 
-      return finalSales;
+      return cleanForFirestore;
     });
 
     let mergedResult;
@@ -1306,8 +1307,19 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
       mergedResult = await runMergeTx();
     } catch (txErr) {
       console.warn('Reintentando transacción Firebase por contención/red:', txErr);
-      await new Promise(r => setTimeout(r, 350));
-      mergedResult = await runMergeTx();
+      try {
+        await new Promise(r => setTimeout(r, 350));
+        mergedResult = await runMergeTx();
+      } catch (txErr2) {
+        console.warn('Transacción falló, usando respaldo directo setDoc:', txErr2);
+        const fallbackSales = JSON.parse(JSON.stringify((sales || []).map((s, idx) => sanitizeSale(s, idx)).filter(Boolean)));
+        await setDoc(todayDocRef, {
+          sales: fallbackSales,
+          clearedAt: 0,
+          lastUpdated: new Date().toISOString()
+        }, { merge: true });
+        mergedResult = fallbackSales;
+      }
     }
 
     if (Array.isArray(mergedResult)) {

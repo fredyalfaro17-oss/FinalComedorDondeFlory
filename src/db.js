@@ -167,6 +167,7 @@ export function sanitizeSale(sale, index = 0) {
     printRequested: Number(sale.printRequested) || 0,
     sourceDevice: sale.sourceDevice || '',
     uid: sale.uid || '',
+    rev: Number(sale.rev) || 1,
     deliveryTime: sale.deliveryTime || '',
     orderTime: sale.orderTime || ''
   };
@@ -223,11 +224,17 @@ export function mergeSalesLists(listA = [], listB = []) {
         return;
       }
 
+      const existingRev = Number(existing.rev) || 1;
+      const incomingRev = Number(clean.rev) || 1;
       const existingTime = getSaleTimestamp(existing);
       const incomingTime = getSaleTimestamp(clean);
 
-      // Priorizar el registro con actualización más reciente
-      let base = incomingTime >= existingTime ? { ...existing, ...clean } : { ...clean, ...existing };
+      // Priorizar revisión más alta (inmune a desfase de reloj entre iPhone y PC); a igual revisión, usar timestamp más reciente
+      const incomingWins = incomingRev !== existingRev
+        ? incomingRev > existingRev
+        : incomingTime >= existingTime;
+      let base = incomingWins ? { ...existing, ...clean } : { ...clean, ...existing };
+      base.rev = Math.max(existingRev, incomingRev);
       
       // Preservar la solicitud de impresión si alguno de los dos la tiene pendiente
       const printRequested = Math.max(Number(clean.printRequested) || 0, Number(existing.printRequested) || 0);
@@ -348,6 +355,7 @@ export function addSale(saleData) {
     printRequested: Number(saleData.printRequested) || 0,
     sourceDevice: saleData.sourceDevice || getDeviceId(),
     uid: saleData.uid || `${getDeviceId()}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    rev: 1,
     updatedAt: new Date().toISOString()
   };
 
@@ -399,6 +407,7 @@ export function updateSaleProperty(saleId, property, value, extraData = null) {
     if (property === 'vendedor') finalValue = normalizeVendor(value);
 
     sales[index][property] = finalValue;
+    sales[index].rev = (Number(sales[index].rev) || 1) + 1;
     sales[index].updatedAt = new Date().toISOString();
     cachedSales = sales;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sales));
@@ -951,7 +960,9 @@ export function areSalesEqual(a, b) {
       String(sA.customerName || '') !== String(sB.customerName || '') ||
       String(sA.items || '') !== String(sB.items || '') ||
       Number(sA.printRequested || 0) !== Number(sB.printRequested || 0) ||
-      String(sA.deliveryTime || '') !== String(sB.deliveryTime || '')
+      String(sA.deliveryTime || '') !== String(sB.deliveryTime || '') ||
+      Number(sA.rev || 1) !== Number(sB.rev || 1) ||
+      JSON.stringify(sA.pagoDetalle || null) !== JSON.stringify(sB.pagoDetalle || null)
     ) {
       return false;
     }
@@ -1217,8 +1228,20 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
   }
 }
 
-// Enviar cambios a Firebase Firestore (usando transacción atómica para nunca sobrescribir ventas de otros dispositivos)
-async function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
+// Enviar cambios a Firebase Firestore (serializado en cola + transacción atómica para nunca perder cambios)
+let cloudSyncQueue = Promise.resolve();
+
+function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
+  if (!firebaseDb) return Promise.resolve();
+  cloudSyncQueue = cloudSyncQueue.then(() =>
+    executeCloudSync(sales, clearedAt, trashBackup)
+  ).catch((err) => {
+    console.error('Error en cola de sincronización Firebase:', err);
+  });
+  return cloudSyncQueue;
+}
+
+async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
   if (!firebaseDb) return;
   try {
     isWritingToCloud = true;
@@ -1242,8 +1265,8 @@ async function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
       return;
     }
 
-    // Sincronización normal: fusionar atómicamente con lo que ya existe en la nube
-    const mergedResult = await runTransaction(firebaseDb, async (transaction) => {
+    // Sincronización normal: fusionar atómicamente con lo que ya existe en la nube (con 1 reintento si hay contención)
+    const runMergeTx = () => runTransaction(firebaseDb, async (transaction) => {
       const docSnap = await transaction.get(todayDocRef);
       let finalSales = (sales || []).map((s, idx) => sanitizeSale(s, idx)).filter(Boolean);
 
@@ -1278,6 +1301,15 @@ async function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
       return finalSales;
     });
 
+    let mergedResult;
+    try {
+      mergedResult = await runMergeTx();
+    } catch (txErr) {
+      console.warn('Reintentando transacción Firebase por contención/red:', txErr);
+      await new Promise(r => setTimeout(r, 350));
+      mergedResult = await runMergeTx();
+    }
+
     if (Array.isArray(mergedResult)) {
       console.log('☁️ Ventas sincronizadas en Firebase (transacción segura):', mergedResult.length);
       const currentSales = cachedSales !== null ? cachedSales : getSales();
@@ -1296,7 +1328,7 @@ async function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
   } finally {
     setTimeout(() => {
       isWritingToCloud = false;
-    }, 800);
+    }, 500);
   }
 }
 

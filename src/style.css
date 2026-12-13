@@ -446,6 +446,10 @@ body {
   display: inline-block !important;
 }
 
+.ticket-print-feed {
+  display: none;
+}
+
 /* Thermal Printer (58mm) Print Styles */
 @media print {
 
@@ -694,6 +698,16 @@ body {
   /* Suprimir pie de página (línea punteada y textos de despedida) */
   .ticket-footer {
     display: none !important;
+  }
+
+  /* Salto de papel al final del ticket para corte en impresora térmica */
+  .ticket-print-feed {
+    display: block !important;
+    padding-top: 16mm !important;
+    text-align: center !important;
+    font-size: 6pt !important;
+    line-height: 1 !important;
+    color: #000 !important;
   }
 }
 

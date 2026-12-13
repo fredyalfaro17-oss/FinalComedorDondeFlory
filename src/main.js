@@ -1467,6 +1467,7 @@ export function generateTicketPreviewHtml(data) {
         <p class="font-bold">¡Buen provecho!</p>
         <p>Gracias por su preferencia</p>
       </div>
+      <div class="ticket-print-feed" aria-hidden="true">.</div>
     </div>
   `;
 }

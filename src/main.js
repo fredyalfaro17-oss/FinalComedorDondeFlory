@@ -5131,20 +5131,8 @@ async function exportToExcel(sales) {
   // Force Excel to recalculate all formulas when the workbook opens
   workbook.calcProperties.fullCalcOnLoad = true;
 
-  console.log('Filtrando ventas por horario...');
-  const morningSales = sales.filter(s => {
-    if (!s.time || typeof s.time !== 'string') return true; // Default to morning if time is weird
-    const hour = parseInt(s.time.split(':')[0]);
-    return isNaN(hour) ? true : hour < 11;
-  });
-  
-  const afternoonSales = sales.filter(s => {
-    if (!s.time || typeof s.time !== 'string') return false;
-    const hour = parseInt(s.time.split(':')[0]);
-    return isNaN(hour) ? false : hour >= 11;
-  });
-
-  console.log(`Ventas filtradas: Mañana(${morningSales.length}), Tarde(${afternoonSales.length})`);
+  const sortedSales = [...sales].sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0));
+  console.log(`Exportando ${sortedSales.length} ventas correlativas sin corte de horario.`);
 
   let currentRow = 3;
 
@@ -5154,6 +5142,7 @@ async function exportToExcel(sales) {
       sale.excelRow = currentRow;
       const row = worksheet.getRow(currentRow);
       row.getCell('A').value = sale.id;
+      row.getCell('A').numFmt = '00';
       row.getCell('B').value = sale.customerName;
       row.getCell('C').value = sale.phone;
       row.getCell('D').value = sale.time;
@@ -5240,49 +5229,8 @@ async function exportToExcel(sales) {
     return { start, end: currentRow - 1 };
   };
 
-  const totalRowFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
-  const addTotalRow = (label, range) => {
-    const row = worksheet.getRow(currentRow);
-    row.getCell('E').value = label;
-    row.getCell('E').font = { bold: true };
-    row.getCell('E').alignment = { horizontal: 'right' };
-    if (range.start <= range.end) {
-      row.getCell('F').value = { formula: `SUM(F${range.start}:F${range.end})` };
-      row.getCell('I').value = { formula: `SUM(I${range.start}:I${range.end})` };
-      row.getCell('J').value = { formula: `SUM(J${range.start}:J${range.end})` };
-      row.getCell('K').value = { formula: `SUM(K${range.start}:K${range.end})` };
-      row.getCell('L').value = { formula: `SUM(L${range.start}:L${range.end})` };
-    } else {
-      row.getCell('F').value = 0;
-      row.getCell('I').value = 0;
-      row.getCell('J').value = 0;
-      row.getCell('K').value = 0;
-      row.getCell('L').value = 0;
-    }
-    ['F','I','J','K','L'].forEach(c => {
-      const cell = row.getCell(c);
-      cell.numFmt = currencyFmt;
-      cell.font = { bold: true };
-    });
-    
-    // Apply gray fill to visible cells A-L
-    ['A','B','C','D','E','F','G','H','I','J','K','L'].forEach(col => {
-      row.getCell(col).fill = totalRowFill;
-      row.getCell(col).border = borderThin;
-    });
-
-    currentRow++;
-    return currentRow - 1; // Return the row index of the total
-  };
-
-  // Morning
-  const morningRange = addSalesRows(morningSales);
-  const morningTotalIndex = addTotalRow('Total de la mañana', morningRange);
-  currentRow++; // blank line
-
-  // Afternoon
-  const afternoonRange = addSalesRows(afternoonSales);
-  const afternoonTotalIndex = addTotalRow('Total de la Tarde', afternoonRange);
+  // Correlative sales without morning/afternoon split
+  const salesRange = addSalesRows(sortedSales);
   currentRow++; // blank line
 
   // Grand Total
@@ -5290,11 +5238,19 @@ async function exportToExcel(sales) {
   grandTotalRow.getCell('E').value = 'TOTAL GENERAL DEL DÍA';
   grandTotalRow.getCell('E').font = { bold: true, size: 12 };
   grandTotalRow.getCell('E').alignment = { horizontal: 'right' };
-  grandTotalRow.getCell('F').value = { formula: `F${morningTotalIndex} + F${afternoonTotalIndex}` };
-  grandTotalRow.getCell('I').value = { formula: `I${morningTotalIndex} + I${afternoonTotalIndex}` };
-  grandTotalRow.getCell('J').value = { formula: `J${morningTotalIndex} + J${afternoonTotalIndex}` };
-  grandTotalRow.getCell('K').value = { formula: `K${morningTotalIndex} + K${afternoonTotalIndex}` };
-  grandTotalRow.getCell('L').value = { formula: `L${morningTotalIndex} + L${afternoonTotalIndex}` };
+  if (salesRange.start <= salesRange.end) {
+    grandTotalRow.getCell('F').value = { formula: `SUM(F${salesRange.start}:F${salesRange.end})` };
+    grandTotalRow.getCell('I').value = { formula: `SUM(I${salesRange.start}:I${salesRange.end})` };
+    grandTotalRow.getCell('J').value = { formula: `SUM(J${salesRange.start}:J${salesRange.end})` };
+    grandTotalRow.getCell('K').value = { formula: `SUM(K${salesRange.start}:K${salesRange.end})` };
+    grandTotalRow.getCell('L').value = { formula: `SUM(L${salesRange.start}:L${salesRange.end})` };
+  } else {
+    grandTotalRow.getCell('F').value = 0;
+    grandTotalRow.getCell('I').value = 0;
+    grandTotalRow.getCell('J').value = 0;
+    grandTotalRow.getCell('K').value = 0;
+    grandTotalRow.getCell('L').value = 0;
+  }
   
   ['F','I','J','K','L'].forEach(c => {
     const cell = grandTotalRow.getCell(c);
@@ -5302,6 +5258,7 @@ async function exportToExcel(sales) {
     cell.font = { bold: true, size: 12 };
   });
   
+  const totalRowFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
   // Apply gray fill to visible cells A-L
   ['A','B','C','D','E','F','G','H','I','J','K','L'].forEach(col => {
     grandTotalRow.getCell(col).fill = totalRowFill;
@@ -5450,7 +5407,7 @@ async function exportToExcel(sales) {
 
     // Data for this vendor table
     const dataRow = worksheet.getRow(currentRow);
-    const maxRow = (afternoonRange.end || morningRange.end || 3);
+    const maxRow = salesRange.end >= salesRange.start ? salesRange.end : 3;
     
     dataRow.getCell('D').value = { formula: `SUMIFS(I3:I${maxRow}, H3:H${maxRow}, "${v}")` };
     dataRow.getCell('E').value = { formula: `SUMIFS(J3:J${maxRow}, H3:H${maxRow}, "${v}")` };
@@ -5582,7 +5539,7 @@ async function exportToExcel(sales) {
   // ---- Rows 1000+: ALL sales linked live to Sheet 1 (source for FILTER) ----
   const DATA_START = 1000;
   let dataRow = DATA_START;
-  sales.forEach(sale => {
+  sortedSales.forEach(sale => {
     const dr = searchSheet.getRow(dataRow);
     dr.getCell('A').value = { formula: `'Reporte de Ventas'!A${sale.excelRow}` };
     dr.getCell('B').value = { formula: `'Reporte de Ventas'!B${sale.excelRow}` };
@@ -5611,8 +5568,8 @@ async function exportToExcel(sales) {
       };
     }
 
-    // 2. Results formulas in rows 7 to 7 + sales.length
-    const resultsEndRow = 7 + sales.length - 1;
+    // 2. Results formulas in rows 7 to 7 + sortedSales.length
+    const resultsEndRow = 7 + sortedSales.length - 1;
     for (let i = 7; i <= resultsEndRow; i++) {
       const rowNumOffset = i - 6; // Row 7 is match #1
       ['A','B','C','D','E','F','G', 'H'].forEach(col => {

@@ -122,6 +122,10 @@ function salesSyncPlugin() {
               if (data.action === 'SAVE_ALL') {
                 const incoming = Array.isArray(data.sales) ? data.sales : []
                 const map = new Map()
+                const getTs = (s) => {
+                  const t = s && s.updatedAt ? new Date(s.updatedAt).getTime() : 0
+                  return isNaN(t) ? 0 : t
+                }
                 currentSales.forEach(s => {
                   if (s && s.id) map.set(Number(s.id), s)
                 })
@@ -129,7 +133,18 @@ function salesSyncPlugin() {
                   if (s && s.id) {
                     const id = Number(s.id)
                     const existing = map.get(id)
-                    map.set(id, existing ? { ...existing, ...s } : s)
+                    if (!existing) {
+                      map.set(id, s)
+                    } else {
+                      const existingRev = Number(existing.rev) || 1
+                      const incomingRev = Number(s.rev) || 1
+                      const incomingWins = incomingRev !== existingRev
+                        ? incomingRev > existingRev
+                        : getTs(s) >= getTs(existing)
+                      const merged = incomingWins ? { ...existing, ...s } : { ...s, ...existing }
+                      merged.rev = Math.max(existingRev, incomingRev)
+                      map.set(id, merged)
+                    }
                   }
                 })
                 currentSales = Array.from(map.values()).sort((a, b) => Number(a.id) - Number(b.id))
@@ -138,10 +153,20 @@ function salesSyncPlugin() {
                 const idx = currentSales.findIndex(s => Number(s.id) === targetId)
                 if (idx !== -1) {
                   currentSales[idx][data.property] = data.value
+                  if ('pagoDetalle' in data) {
+                    currentSales[idx].pagoDetalle = data.pagoDetalle
+                  }
+                  const incomingRev = Number(data.sale && data.sale.rev) || 0
+                  currentSales[idx].rev = Math.max((Number(currentSales[idx].rev) || 1) + 1, incomingRev)
                   currentSales[idx].updatedAt = new Date().toISOString()
                 } else if (data.sale && typeof data.sale === 'object') {
                   // Si no estaba en el servidor, añadirlo con la propiedad actualizada
-                  currentSales.push({ ...data.sale, [data.property]: data.value, updatedAt: new Date().toISOString() })
+                  currentSales.push({
+                    ...data.sale,
+                    [data.property]: data.value,
+                    rev: Number(data.sale.rev) || 1,
+                    updatedAt: new Date().toISOString()
+                  })
                 }
               } else if (data.action === 'ADD_SALE') {
                 const incomingId = data.sale && data.sale.id ? Number(data.sale.id) : null

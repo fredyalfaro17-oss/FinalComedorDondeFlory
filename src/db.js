@@ -1017,9 +1017,17 @@ if (typeof window !== 'undefined') {
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       syncFromServer();
+      syncFromCloudNow();
     }
   });
-  window.addEventListener('focus', syncFromServer);
+  window.addEventListener('focus', () => {
+    syncFromServer();
+    syncFromCloudNow();
+  });
+  window.addEventListener('online', () => {
+    syncFromServer();
+    syncFromCloudNow();
+  });
 }
 
 // Escuchar sincronización de otras pestañas en la misma máquina
@@ -1076,6 +1084,50 @@ let firebaseDb = null;
 let isWritingToCloud = false;
 let lastCloudWriteTimestamp = 0;
 let isFirebaseInitialized = false;
+let hasPendingCloudSync = false;
+let needsCloudRecheck = false;
+
+async function syncFromCloudNow() {
+  if (!firebaseDb || isWritingToCloud) return;
+  try {
+    const { doc, getDoc } = await dynamicImport('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
+    const today = getTodayKey();
+    const todayDocRef = doc(firebaseDb, 'ventas_diarias', today);
+    const docSnap = await getDoc(todayDocRef);
+    const currentSales = cachedSales !== null ? cachedSales : getSales();
+
+    if (docSnap.exists()) {
+      const cloudData = docSnap.data();
+      const rawCloudSales = Array.isArray(cloudData.sales) ? cloudData.sales : [];
+      const cloudSales = rawCloudSales.map((s, idx) => sanitizeSale(s, idx)).filter(Boolean);
+
+      if (cloudSales.length > 0) {
+        const merged = mergeSalesLists(currentSales, cloudSales);
+        saveSafetyBackup(merged);
+
+        if (!areSalesEqual(merged, currentSales)) {
+          cachedSales = merged;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          if (syncChannel) {
+            syncChannel.postMessage({ type: 'SALES_UPDATED', sales: merged });
+          }
+          notifyListeners(merged);
+          postApiAction({ action: 'SAVE_ALL', sales: merged });
+        }
+
+        if (!areSalesEqual(merged, cloudSales)) {
+          syncWithCloud(merged);
+        }
+      } else if (currentSales.length > 0 && !(cloudData.trashBackup && cloudData.trashBackup.length > 0)) {
+        syncWithCloud(currentSales);
+      }
+    } else if (currentSales.length > 0) {
+      syncWithCloud(currentSales);
+    }
+  } catch (err) {
+    // Silencioso en reintentos de red / suspensión en segundo plano
+  }
+}
 
 export async function initFirebase(config = FIREBASE_CONFIG) {
   if (typeof window === 'undefined' || isFirebaseInitialized) return;
@@ -1101,13 +1153,16 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
       }
       unsubscribeSales = onSnapshot(todayDocRef, (docSnap) => {
         // Ignorar rebotes mientras nosotros mismos estamos escribiendo o pendientes locales
-        if (isWritingToCloud) return;
+        if (isWritingToCloud) {
+          needsCloudRecheck = true;
+          return;
+        }
         if (docSnap.metadata && docSnap.metadata.hasPendingWrites) return;
 
         if (docSnap.exists()) {
           const cloudData = docSnap.data();
           const rawCloudSales = Array.isArray(cloudData.sales) ? cloudData.sales : [];
-          const cloudSales = rawCloudSales.map((s, idx) => sanitizeSale(s, idx));
+          const cloudSales = rawCloudSales.map((s, idx) => sanitizeSale(s, idx)).filter(Boolean);
 
           // CASO 1: La nube tiene ventas activas (o restauradas)
           if (cloudSales.length > 0) {
@@ -1132,9 +1187,9 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
               postApiAction({ action: 'SAVE_ALL', sales: merged });
             }
 
-            // Si el dispositivo local tenía ventas NUEVAS que la nube aún no tiene, subirlas
-            if (merged.length > cloudSales.length) {
-              syncWithCloud(merged, 0, []);
+            // Si el dispositivo local tenía ventas NUEVAS o cambios con revisión más alta que la nube aún no tiene, subirlos
+            if (!areSalesEqual(merged, cloudSales)) {
+              syncWithCloud(merged);
             }
             return;
           }
@@ -1164,13 +1219,13 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
             notifyListeners([]);
           } else {
             // Si localmente tenemos ventas y la nube está vacía, sincronizar a la nube de inmediato
-            syncWithCloud(currentSales, 0, []);
+            syncWithCloud(currentSales);
           }
         } else {
           // El documento del día aún no existe en Firebase
           const currentSales = cachedSales !== null ? cachedSales : getSales();
           if (currentSales.length > 0) {
-            syncWithCloud(currentSales, 0, []);
+            syncWithCloud(currentSales);
           }
         }
       }, (error) => {
@@ -1220,6 +1275,13 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
     attachCustomersListener();
 
     console.log('✅ Firebase Firestore conectado y sincronizando en tiempo real con la nube.');
+    if (hasPendingCloudSync) {
+      hasPendingCloudSync = false;
+      const pendingSales = cachedSales !== null ? cachedSales : getSales();
+      if (pendingSales.length > 0) {
+        syncWithCloud(pendingSales);
+      }
+    }
     return true;
   } catch (e) {
     console.warn('Firebase no pudo inicializar:', e);
@@ -1232,7 +1294,10 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
 let cloudSyncQueue = Promise.resolve();
 
 function syncWithCloud(sales, clearedAt = 0, trashBackup = null) {
-  if (!firebaseDb) return Promise.resolve();
+  if (!firebaseDb) {
+    hasPendingCloudSync = true;
+    return Promise.resolve();
+  }
   cloudSyncQueue = cloudSyncQueue.then(() =>
     executeCloudSync(sales, clearedAt, trashBackup)
   ).catch((err) => {
@@ -1340,6 +1405,10 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
   } finally {
     setTimeout(() => {
       isWritingToCloud = false;
+      if (needsCloudRecheck) {
+        needsCloudRecheck = false;
+        syncFromCloudNow();
+      }
     }, 500);
   }
 }

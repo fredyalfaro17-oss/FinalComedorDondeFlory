@@ -1192,12 +1192,14 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
     const app = initializeApp(config);
     firebaseDb = getFirestore(app);
 
-    const today = getTodayKey();
-    const todayDocRef = doc(firebaseDb, 'ventas_diarias', today);
+    let currentCloudDate = getTodayKey();
+    let todayDocRef = doc(firebaseDb, 'ventas_diarias', currentCloudDate);
 
     // Escucha en tiempo real instantánea con auto-reconexión si las reglas se renovaron o la red cayó
     let unsubscribeSales = null;
     const attachSalesListener = () => {
+      currentCloudDate = getTodayKey();
+      todayDocRef = doc(firebaseDb, 'ventas_diarias', currentCloudDate);
       if (unsubscribeSales) {
         try { unsubscribeSales(); } catch(e) {}
       }
@@ -1216,9 +1218,10 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
 
           // CASO 1: La nube tiene ventas activas (o restauradas)
           if (cloudSales.length > 0) {
+            setCloudSyncStatus('synced', 'Sincronizado en tiempo real');
             // Vaciar papelera porque las ventas ya están activas en el sistema
             try {
-              localStorage.removeItem(`flory_sales_trash_backup_${today}`);
+              localStorage.removeItem(`flory_sales_trash_backup_${currentCloudDate}`);
             } catch(e) {}
             memoryTrashBackup = null;
 
@@ -1248,7 +1251,7 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
           if (cloudData.trashBackup && Array.isArray(cloudData.trashBackup) && cloudData.trashBackup.length > 0) {
             memoryTrashBackup = cloudData.trashBackup;
             try {
-              localStorage.setItem(`flory_sales_trash_backup_${today}`, JSON.stringify(cloudData.trashBackup));
+              localStorage.setItem(`flory_sales_trash_backup_${currentCloudDate}`, JSON.stringify(cloudData.trashBackup));
             } catch (e) {}
 
             cachedSales = [];
@@ -1325,6 +1328,18 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
     attachCustomersListener();
 
     console.log('✅ Firebase Firestore conectado y sincronizando en tiempo real con la nube.');
+
+    // Respaldo periódico cada 8s si la pestaña está visible (garantiza actualización aunque onSnapshot se congele)
+    setInterval(() => {
+      const nowDate = getTodayKey();
+      if (nowDate !== currentCloudDate) {
+        attachSalesListener();
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        syncFromCloudNow();
+      }
+    }, 8000);
+
     if (hasPendingCloudSync) {
       hasPendingCloudSync = false;
       const pendingSales = cachedSales !== null ? cachedSales : getSales();

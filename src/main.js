@@ -4146,7 +4146,6 @@ subscribeSales((sales) => {
 
     const activeEl = document.activeElement;
     const isInteracting = activeEl && (
-      activeEl.tagName === 'SELECT' || 
       activeEl.tagName === 'INPUT'
     ) && (
       document.getElementById('report-table-body')?.contains(activeEl) || 

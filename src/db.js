@@ -1137,8 +1137,10 @@ export function subscribeCloudSyncStatus(cb) {
   return () => cloudStatusListeners.delete(cb);
 }
 
+let isReadingFromCloud = false;
 async function syncFromCloudNow() {
-  if (!firebaseDb || isWritingToCloud) return;
+  if (!firebaseDb || isWritingToCloud || isReadingFromCloud) return;
+  isReadingFromCloud = true;
   try {
     const { doc, getDoc } = await dynamicImport('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
     const today = getTodayKey();
@@ -1176,6 +1178,8 @@ async function syncFromCloudNow() {
     }
   } catch (err) {
     // Silencioso en reintentos de red / suspensión en segundo plano
+  } finally {
+    isReadingFromCloud = false;
   }
 }
 
@@ -1329,7 +1333,7 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
 
     console.log('✅ Firebase Firestore conectado y sincronizando en tiempo real con la nube.');
 
-    // Respaldo periódico cada 8s si la pestaña está visible (garantiza actualización aunque onSnapshot se congele)
+    // Respaldo periódico cada 3.5s si la pestaña está visible (garantiza actualización rápida aunque onSnapshot se congele)
     setInterval(() => {
       const nowDate = getTodayKey();
       if (nowDate !== currentCloudDate) {
@@ -1338,7 +1342,7 @@ export async function initFirebase(config = FIREBASE_CONFIG) {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         syncFromCloudNow();
       }
-    }, 8000);
+    }, 3500);
 
     if (hasPendingCloudSync) {
       hasPendingCloudSync = false;

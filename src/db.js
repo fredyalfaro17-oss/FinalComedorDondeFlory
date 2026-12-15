@@ -168,6 +168,7 @@ export function sanitizeSale(sale, index = 0) {
     sourceDevice: sale.sourceDevice || '',
     uid: sale.uid || '',
     rev: Number(sale.rev) || 1,
+    propRevs: (sale.propRevs && typeof sale.propRevs === 'object') ? { ...sale.propRevs } : {},
     deliveryTime: sale.deliveryTime || '',
     orderTime: sale.orderTime || ''
   };
@@ -235,6 +236,32 @@ export function mergeSalesLists(listA = [], listB = []) {
         : incomingTime >= existingTime;
       let base = incomingWins ? { ...existing, ...clean } : { ...clean, ...existing };
       base.rev = Math.max(existingRev, incomingRev);
+
+      // Fusión independiente por campo usando propRevs (evita que asignar vendedor/hora/impresión en PC pise el pago asignado en iPhone)
+      const exPropRevs = (existing.propRevs && typeof existing.propRevs === 'object') ? existing.propRevs : {};
+      const inPropRevs = (clean.propRevs && typeof clean.propRevs === 'object') ? clean.propRevs : {};
+      const mergedPropRevs = { ...exPropRevs };
+      const trackedProps = ['pago', 'vendedor', 'deliveryTime', 'time'];
+      for (const prop of trackedProps) {
+        const exR = Number(exPropRevs[prop]) || 0;
+        const inR = Number(inPropRevs[prop]) || 0;
+        if (inR > exR) {
+          base[prop] = clean[prop];
+          if (prop === 'pago') {
+            base.pagoDetalle = clean.pagoDetalle || null;
+          }
+          mergedPropRevs[prop] = inR;
+        } else if (exR > inR) {
+          base[prop] = existing[prop];
+          if (prop === 'pago') {
+            base.pagoDetalle = existing.pagoDetalle || null;
+          }
+          mergedPropRevs[prop] = exR;
+        } else if (inR > 0 || exR > 0) {
+          mergedPropRevs[prop] = Math.max(exR, inR);
+        }
+      }
+      base.propRevs = mergedPropRevs;
       
       // Preservar la solicitud de impresión si alguno de los dos la tiene pendiente
       const printRequested = Math.max(Number(clean.printRequested) || 0, Number(existing.printRequested) || 0);
@@ -408,6 +435,10 @@ export function updateSaleProperty(saleId, property, value, extraData = null) {
 
     sales[index][property] = finalValue;
     sales[index].rev = (Number(sales[index].rev) || 1) + 1;
+    if (!sales[index].propRevs || typeof sales[index].propRevs !== 'object') {
+      sales[index].propRevs = {};
+    }
+    sales[index].propRevs[property] = (Number(sales[index].propRevs[property]) || 0) + 1;
     sales[index].updatedAt = new Date().toISOString();
     cachedSales = sales;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sales));
@@ -1086,6 +1117,25 @@ let lastCloudWriteTimestamp = 0;
 let isFirebaseInitialized = false;
 let hasPendingCloudSync = false;
 let needsCloudRecheck = false;
+let cloudSyncStatus = { state: 'connecting', message: 'Conectando...', updatedAt: Date.now() };
+const cloudStatusListeners = new Set();
+
+function setCloudSyncStatus(state, message) {
+  cloudSyncStatus = { state, message, updatedAt: Date.now() };
+  cloudStatusListeners.forEach(cb => {
+    try { cb(cloudSyncStatus); } catch (e) {}
+  });
+}
+
+export function getCloudSyncStatus() {
+  return cloudSyncStatus;
+}
+
+export function subscribeCloudSyncStatus(cb) {
+  cloudStatusListeners.add(cb);
+  cb(cloudSyncStatus);
+  return () => cloudStatusListeners.delete(cb);
+}
 
 async function syncFromCloudNow() {
   if (!firebaseDb || isWritingToCloud) return;
@@ -1311,6 +1361,7 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
   try {
     isWritingToCloud = true;
     lastCloudWriteTimestamp = Date.now();
+    setCloudSyncStatus('syncing', 'Guardando en la nube...');
     const { doc, setDoc, runTransaction } = await dynamicImport('https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js');
     const today = getTodayKey();
     const todayDocRef = doc(firebaseDb, 'ventas_diarias', today);
@@ -1389,6 +1440,7 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
 
     if (Array.isArray(mergedResult)) {
       console.log('☁️ Ventas sincronizadas en Firebase (transacción segura):', mergedResult.length);
+      setCloudSyncStatus('synced', 'Sincronizado en tiempo real');
       const currentSales = cachedSales !== null ? cachedSales : getSales();
       if (!areSalesEqual(mergedResult, currentSales)) {
         cachedSales = mergedResult;
@@ -1402,6 +1454,14 @@ async function executeCloudSync(sales, clearedAt = 0, trashBackup = null) {
     }
   } catch (err) {
     console.error('Error sincronizando con Firebase:', err);
+    setCloudSyncStatus('error', `Error al guardar en nube: ${err && err.code ? err.code : 'sin conexión'}`);
+    // Reintentar automáticamente tras fallo de red o Firebase
+    setTimeout(() => {
+      const latest = cachedSales !== null ? cachedSales : getSales();
+      if (latest.length > 0 && !isWritingToCloud) {
+        syncWithCloud(latest);
+      }
+    }, 3000);
   } finally {
     setTimeout(() => {
       isWritingToCloud = false;

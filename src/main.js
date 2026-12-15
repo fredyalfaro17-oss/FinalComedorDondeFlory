@@ -3920,7 +3920,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-pago="EFECTIVO"
-              class="qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
                 currentPago === 'EFECTIVO' 
                   ? 'bg-emerald-600 text-white border-emerald-400 shadow-md shadow-emerald-900/50 font-black' 
                   : 'bg-emerald-950/30 text-emerald-300 border-emerald-900/60 hover:bg-emerald-900/40'
@@ -3932,7 +3932,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-pago="TRANSFERENCIA"
-              class="qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
                 currentPago === 'TRANSFERENCIA' 
                   ? 'bg-sky-600 text-white border-sky-400 shadow-md shadow-sky-900/50 font-black' 
                   : 'bg-sky-950/30 text-sky-300 border-sky-900/60 hover:bg-sky-900/40'
@@ -3944,7 +3944,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-pago="TARJETA"
-              class="qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
                 currentPago === 'TARJETA' 
                   ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-900/50 font-black' 
                   : 'bg-purple-950/30 text-purple-300 border-purple-900/60 hover:bg-purple-900/40'
@@ -3956,7 +3956,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-pago="NO PAGO"
-              class="qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
                 currentPago === 'NO PAGO' 
                   ? 'bg-red-600 text-white border-red-400 shadow-md shadow-red-900/50 font-black' 
                   : 'bg-red-950/30 text-red-300 border-red-900/60 hover:bg-red-900/40'
@@ -3968,7 +3968,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-pago="MIXTO"
-              class="qa-pago-btn col-span-2 sm:col-span-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-pago-btn touch-manipulation col-span-2 sm:col-span-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${
                 currentPago === 'MIXTO' 
                   ? 'bg-amber-600 text-white border-amber-400 shadow-md shadow-amber-900/50 font-black' 
                   : 'bg-amber-950/30 text-amber-300 border-amber-900/60 hover:bg-amber-900/40'
@@ -4053,7 +4053,9 @@ window.openQuickAssignModal = function(saleId) {
 
   // Escuchar toques en botones de FORMA DE PAGO
   overlay.querySelectorAll('.qa-pago-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       const pago = btn.getAttribute('data-qa-pago');
       const tablePagoEl = document.getElementById(`report-pago-${sale.id}`);
 
@@ -4063,21 +4065,20 @@ window.openQuickAssignModal = function(saleId) {
         return;
       }
 
-      window.handlePaymentChange(sale.id, pago, tablePagoEl);
-
+      // 1. Marcar visualmente de inmediato en el modal (antes de actualizar el DOM de fondo)
       overlay.querySelectorAll('.qa-pago-btn').forEach(b => {
         const bp = b.getAttribute('data-qa-pago');
         const isSelected = bp === pago;
         if (bp === 'EFECTIVO') {
-          b.className = `qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-emerald-600 text-white border-emerald-400 shadow-md shadow-emerald-900/50 font-black' : 'bg-emerald-950/30 text-emerald-300 border-emerald-900/60 hover:bg-emerald-900/40'}`;
+          b.className = `qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-emerald-600 text-white border-emerald-400 shadow-md shadow-emerald-900/50 font-black' : 'bg-emerald-950/30 text-emerald-300 border-emerald-900/60 hover:bg-emerald-900/40'}`;
         } else if (bp === 'TRANSFERENCIA') {
-          b.className = `qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-sky-600 text-white border-sky-400 shadow-md shadow-sky-900/50 font-black' : 'bg-sky-950/30 text-sky-300 border-sky-900/60 hover:bg-sky-900/40'}`;
+          b.className = `qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-sky-600 text-white border-sky-400 shadow-md shadow-sky-900/50 font-black' : 'bg-sky-950/30 text-sky-300 border-sky-900/60 hover:bg-sky-900/40'}`;
         } else if (bp === 'TARJETA') {
-          b.className = `qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-900/50 font-black' : 'bg-purple-950/30 text-purple-300 border-purple-900/60 hover:bg-purple-900/40'}`;
+          b.className = `qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-purple-600 text-white border-purple-400 shadow-md shadow-purple-900/50 font-black' : 'bg-purple-950/30 text-purple-300 border-purple-900/60 hover:bg-purple-900/40'}`;
         } else if (bp === 'NO PAGO') {
-          b.className = `qa-pago-btn py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-red-600 text-white border-red-400 shadow-md shadow-red-900/50 font-black' : 'bg-red-950/30 text-red-300 border-red-900/60 hover:bg-red-900/40'}`;
+          b.className = `qa-pago-btn touch-manipulation py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-red-600 text-white border-red-400 shadow-md shadow-red-900/50 font-black' : 'bg-red-950/30 text-red-300 border-red-900/60 hover:bg-red-900/40'}`;
         } else if (bp === 'MIXTO') {
-          b.className = `qa-pago-btn col-span-2 sm:col-span-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-amber-600 text-white border-amber-400 shadow-md shadow-amber-900/50 font-black' : 'bg-amber-950/30 text-amber-300 border-amber-900/60 hover:bg-amber-900/40'}`;
+          b.className = `qa-pago-btn touch-manipulation col-span-2 sm:col-span-2 py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex items-center justify-center gap-1 active:scale-95 ${isSelected ? 'bg-amber-600 text-white border-amber-400 shadow-md shadow-amber-900/50 font-black' : 'bg-amber-950/30 text-amber-300 border-amber-900/60 hover:bg-amber-900/40'}`;
         }
       });
 
@@ -4085,6 +4086,13 @@ window.openQuickAssignModal = function(saleId) {
       if (badge) {
         badge.textContent = pago;
         badge.className = `text-xs font-extrabold px-2 py-0.5 rounded-md ${getPaymentBadgeStyle(pago)}`;
+      }
+
+      // 2. Guardar en base de datos local y sincronizar con la nube
+      try {
+        window.handlePaymentChange(sale.id, pago, tablePagoEl);
+      } catch (err) {
+        console.error('Error al asignar forma de pago:', err);
       }
     });
   });

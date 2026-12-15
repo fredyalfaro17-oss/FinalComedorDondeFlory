@@ -3881,7 +3881,7 @@ window.openQuickAssignModal = function(saleId) {
                 <button 
                   type="button" 
                   data-qa-vendor="${v}"
-                  class="qa-vendor-btn py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
+                  class="qa-vendor-btn touch-manipulation py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
                     isSelected 
                       ? 'bg-blue-600 text-white border-blue-400 shadow-md shadow-blue-900/50 font-black' 
                       : 'bg-slate-800/90 text-slate-300 border-slate-700 hover:border-blue-500/50'
@@ -3894,7 +3894,7 @@ window.openQuickAssignModal = function(saleId) {
             <button 
               type="button" 
               data-qa-vendor=""
-              class="qa-vendor-btn py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
+              class="qa-vendor-btn touch-manipulation py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
                 !currentVend 
                   ? 'bg-amber-600 text-white border-amber-400 shadow-md shadow-amber-900/50 font-black' 
                   : 'bg-slate-800/50 text-slate-400 border-slate-700/60 hover:border-amber-500/50'
@@ -4015,19 +4015,21 @@ window.openQuickAssignModal = function(saleId) {
 
   // Escuchar toques en botones de VENDEDOR
   overlay.querySelectorAll('.qa-vendor-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const vend = btn.getAttribute('data-qa-vendor');
-      const tableVendorEl = document.getElementById(`report-vendor-${sale.id}`);
-      window.updateSaleProperty(sale.id, 'vendedor', vend, tableVendorEl);
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const vend = btn.getAttribute('data-qa-vendor') ?? '';
 
+      // 1. Marcar visualmente de inmediato en el modal (antes de cualquier actualización del DOM de fondo)
       overlay.querySelectorAll('.qa-vendor-btn').forEach(b => {
-        const isB = b.getAttribute('data-qa-vendor') === vend;
-        if (b.getAttribute('data-qa-vendor') === '') {
-          b.className = `qa-vendor-btn py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
+        const bVend = b.getAttribute('data-qa-vendor') ?? '';
+        const isB = bVend === vend;
+        if (bVend === '') {
+          b.className = `qa-vendor-btn touch-manipulation py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
             isB ? 'bg-amber-600 text-white border-amber-400 shadow-md shadow-amber-900/50 font-black' : 'bg-slate-800/50 text-slate-400 border-slate-700/60 hover:border-amber-500/50'
           }`;
         } else {
-          b.className = `qa-vendor-btn py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
+          b.className = `qa-vendor-btn touch-manipulation py-2 px-2 rounded-xl text-xs font-bold transition-all border text-center flex items-center justify-center gap-1 active:scale-95 ${
             isB ? 'bg-blue-600 text-white border-blue-400 shadow-md shadow-blue-900/50 font-black' : 'bg-slate-800/90 text-slate-300 border-slate-700 hover:border-blue-500/50'
           }`;
         }
@@ -4037,6 +4039,14 @@ window.openQuickAssignModal = function(saleId) {
       if (badge) {
         badge.textContent = vend ? '🛵 ' + vend : '⚠️ Sin Vendedor';
         badge.className = `text-xs font-extrabold px-2 py-0.5 rounded-md ${vend ? 'bg-blue-950 text-blue-300 border border-blue-800' : 'bg-amber-950 text-amber-300 border border-amber-800'}`;
+      }
+
+      // 2. Guardar en base de datos local y sincronizar con la nube
+      try {
+        const tableVendorEl = document.getElementById(`report-vendor-${sale.id}`);
+        window.updateSaleProperty(sale.id, 'vendedor', vend, tableVendorEl);
+      } catch (err) {
+        console.error('Error al asignar vendedor:', err);
       }
     });
   });
